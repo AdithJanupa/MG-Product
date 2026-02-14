@@ -2,13 +2,26 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="description" content="MG PRODUCTS shop management system for orders, reports, and product tracking.">
+    <meta name="theme-color" content="#2563EB">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="MG PRODUCTS">
     <title>MG PRODUCTS - Shop Management System</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+    <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32x32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16x16.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
+    <a href="#dashboard" class="skip-link">Skip to main content</a>
     <!-- Login Page -->
     <div id="login-page" class="login-page">
         <div class="login-container">
@@ -83,30 +96,45 @@
     <div id="app" class="container" style="display: none;">
         <!-- Header -->
         <header class="header">
-            <div class="logo-container">
-                <div class="logo">
-                    <div class="logo-text">
-                        <span class="logo-mg">MG</span>
-                        <span class="logo-products">PRODUCTS</span>
+            <div class="header-left">
+                <button id="sidebarToggle" class="btn-sidebar-toggle" type="button" aria-label="Open navigation menu" aria-controls="app-sidebar" aria-expanded="false">
+                    <i class="fas fa-bars"></i>
+                </button>
+                <div class="logo-container">
+                    <div class="logo">
+                        <div class="logo-text">
+                            <span class="logo-mg">MG</span>
+                            <span class="logo-products">PRODUCTS</span>
+                        </div>
+                        <p>Shop Management System</p>
                     </div>
-                    <p>Shop Management System</p>
+                </div>
+                <div class="page-context">
+                    <p class="page-eyebrow">Control Center</p>
+                    <h1 id="current-view-title">Dashboard</h1>
+                    <p id="current-view-description">Track daily orders, revenue, and pending collections.</p>
                 </div>
             </div>
             <div class="user-info">
+                <span id="network-status" class="badge status-online" aria-live="polite">Online</span>
                 <div class="date-display">
-                    <i class="fas fa-calendar-alt"></i>
+                    <i class="fas fa-calendar-alt" aria-hidden="true"></i>
                     <span id="current-date"></span>
                 </div>
+                <button id="installAppBtn" class="btn-install-app" type="button" style="display: none;">
+                    <i class="fas fa-download" aria-hidden="true"></i>
+                    <span>Install App</span>
+                </button>
                 <div class="user-profile" id="userProfile">
-                    <div class="user-avatar">
+                    <div class="user-avatar" aria-hidden="true">
                         <i class="fas fa-user-circle"></i>
                     </div>
                     <div class="user-details">
                         <span id="user-name">Guest</span>
                         <span id="user-role">Viewer</span>
                     </div>
-                    <button id="logoutBtn" class="btn-logout" title="Logout">
-                        <i class="fas fa-sign-out-alt"></i>
+                    <button id="logoutBtn" class="btn-logout" title="Logout" type="button" aria-label="Logout">
+                        <i class="fas fa-sign-out-alt" aria-hidden="true"></i>
                     </button>
                 </div>
             </div>
@@ -115,32 +143,39 @@
         <!-- Main Content -->
         <div class="main-content">
             <!-- Sidebar -->
-            <aside class="sidebar">
+            <aside id="app-sidebar" class="sidebar" aria-label="Primary">
                 <div class="sidebar-header">
+                    <div class="logo">
+                        <div class="logo-text">
+                            <span class="logo-mg">MG</span>
+                            <span class="logo-products">PRODUCTS</span>
+                        </div>
+                        <p>Sales Operations</p>
+                    </div>
                     <div class="theme-toggle">
-                        <button id="themeToggle" class="btn-theme">
+                        <button id="themeToggle" class="btn-theme" type="button" aria-label="Toggle dark mode">
                             <i class="fas fa-moon"></i>
                             <i class="fas fa-sun" style="display: none;"></i>
                         </button>
                     </div>
                 </div>
 
-                <nav class="nav-menu">
+                <nav class="nav-menu" aria-label="Main navigation">
                     <ul>
-                        <li class="active" data-section="dashboard">
-                            <i class="fas fa-tachometer-alt"></i> Dashboard
+                        <li class="active" data-section="dashboard" role="button" tabindex="0" aria-current="page">
+                            <i class="fas fa-tachometer-alt" aria-hidden="true"></i> Dashboard
                         </li>
-                        <li data-section="add-order" class="admin-only">
-                            <i class="fas fa-plus-circle"></i> Add Order
+                        <li data-section="add-order" class="admin-only" role="button" tabindex="0">
+                            <i class="fas fa-plus-circle" aria-hidden="true"></i> Add Order
                         </li>
-                        <li data-section="view-orders">
-                            <i class="fas fa-list-alt"></i> View Orders
+                        <li data-section="view-orders" role="button" tabindex="0">
+                            <i class="fas fa-list-alt" aria-hidden="true"></i> View Orders
                         </li>
-                        <li data-section="reports">
-                            <i class="fas fa-chart-bar"></i> Reports
+                        <li data-section="reports" role="button" tabindex="0">
+                            <i class="fas fa-chart-bar" aria-hidden="true"></i> Reports
                         </li>
-                        <li data-section="products" class="admin-only">
-                            <i class="fas fa-box-open"></i> Products
+                        <li data-section="products" class="admin-only" role="button" tabindex="0">
+                            <i class="fas fa-box-open" aria-hidden="true"></i> Products
                         </li>
                     </ul>
                 </nav>
@@ -181,15 +216,25 @@
                     </button>
                 </div>
             </aside>
+            <button id="sidebarOverlay" class="sidebar-overlay" type="button" aria-label="Close navigation menu"></button>
 
             <!-- Content Area -->
             <div class="content-area">
                 <!-- Dashboard Section -->
                 <section id="dashboard" class="content-section active">
-                    <h2><i class="fas fa-tachometer-alt"></i> Dashboard</h2>
+                    <header class="section-header">
+                        <div>
+                            <h2><i class="fas fa-tachometer-alt" aria-hidden="true"></i> Dashboard</h2>
+                            <p>Monitor real-time sales, collections, and operational health.</p>
+                        </div>
+                        <button type="button" class="btn btn-primary section-header-action" data-section-nav="add-order">
+                            <i class="fas fa-plus-circle" aria-hidden="true"></i>
+                            <span>New Order</span>
+                        </button>
+                    </header>
                     <div class="dashboard-cards">
                         <div class="card">
-                            <div class="card-icon" style="background-color: #8B4513;">
+                            <div class="card-icon metric-orders">
                                 <i class="fas fa-shopping-cart"></i>
                             </div>
                             <div class="card-info">
@@ -198,7 +243,7 @@
                             </div>
                         </div>
                         <div class="card">
-                            <div class="card-icon" style="background-color: #6B8E23;">
+                            <div class="card-icon metric-revenue">
                                 <i class="fas fa-money-bill-wave"></i>
                             </div>
                             <div class="card-info">
@@ -207,7 +252,7 @@
                             </div>
                         </div>
                         <div class="card">
-                            <div class="card-icon" style="background-color: #CD853F;">
+                            <div class="card-icon metric-today">
                                 <i class="fas fa-calendar-day"></i>
                             </div>
                             <div class="card-info">
@@ -216,7 +261,7 @@
                             </div>
                         </div>
                         <div class="card">
-                            <div class="card-icon" style="background-color: #8FBC8F;">
+                            <div class="card-icon metric-shops">
                                 <i class="fas fa-store"></i>
                             </div>
                             <div class="card-info">
@@ -225,7 +270,7 @@
                             </div>
                         </div>
                         <div class="card">
-                            <div class="card-icon" style="background-color: #D2691E;">
+                            <div class="card-icon metric-pending">
                                 <i class="fas fa-clock"></i>
                             </div>
                             <div class="card-info">
@@ -234,7 +279,7 @@
                             </div>
                         </div>
                         <div class="card">
-                            <div class="card-icon" style="background-color: #2E8B57;">
+                            <div class="card-icon metric-paid">
                                 <i class="fas fa-check-circle"></i>
                             </div>
                             <div class="card-info">
@@ -292,7 +337,16 @@
 
                 <!-- Add Order Section -->
                 <section id="add-order" class="content-section">
-                    <h2><i class="fas fa-plus-circle"></i> Add New Order</h2>
+                    <header class="section-header">
+                        <div>
+                            <h2><i class="fas fa-plus-circle" aria-hidden="true"></i> Add New Order</h2>
+                            <p>Capture shop visits quickly with clear payment and note tracking.</p>
+                        </div>
+                        <button type="button" class="btn btn-secondary section-header-action" data-section-nav="view-orders">
+                            <i class="fas fa-list-alt" aria-hidden="true"></i>
+                            <span>View Orders</span>
+                        </button>
+                    </header>
                     <div class="form-container">
                         <form id="order-form">
                             <div class="form-row">
@@ -357,7 +411,7 @@
                                 <textarea id="note" rows="3" placeholder="Any additional notes..."></textarea>
                             </div>
                             
-                            <div class="form-actions">
+                            <div class="form-actions sticky-mobile">
                                 <button type="submit" class="btn btn-primary">
                                     <i class="fas fa-save"></i> Save Order
                                 </button>
@@ -371,7 +425,15 @@
 
                 <!-- View Orders Section -->
                 <section id="view-orders" class="content-section">
-                    <h2><i class="fas fa-list-alt"></i> View Orders</h2>
+                    <header class="section-header">
+                        <div>
+                            <h2><i class="fas fa-list-alt" aria-hidden="true"></i> View Orders</h2>
+                            <p>Filter by date, product, shop, and payment status to find records quickly.</p>
+                        </div>
+                        <button id="export-filtered-pdf" class="btn btn-success section-header-action" disabled>
+                            <i class="fas fa-file-pdf" aria-hidden="true"></i> Export Filtered Report
+                        </button>
+                    </header>
                     
                     <!-- Filter Summary -->
                     <div class="filter-summary">
@@ -392,11 +454,6 @@
                                 <span class="stat-label">Pending Amount:</span>
                                 <span class="stat-value" id="filtered-pending-amount">Rs. 0</span>
                             </div>
-                        </div>
-                        <div class="filter-actions">
-                            <button id="export-filtered-pdf" class="btn btn-success" disabled>
-                                <i class="fas fa-file-pdf"></i> Export Filtered Report
-                            </button>
                         </div>
                     </div>
                     
@@ -455,7 +512,12 @@
 
                 <!-- Reports Section -->
                 <section id="reports" class="content-section">
-                    <h2><i class="fas fa-chart-bar"></i> Reports</h2>
+                    <header class="section-header">
+                        <div>
+                            <h2><i class="fas fa-chart-bar" aria-hidden="true"></i> Reports</h2>
+                            <p>Generate performance trends and export executive-ready report PDFs.</p>
+                        </div>
+                    </header>
                     <div class="report-controls">
                         <div class="report-period">
                             <button class="btn-period active" data-period="daily">Daily Report</button>
@@ -536,7 +598,12 @@
 
                 <!-- Products Section -->
                 <section id="products" class="content-section">
-                    <h2><i class="fas fa-box-open"></i> Products Management</h2>
+                    <header class="section-header">
+                        <div>
+                            <h2><i class="fas fa-box-open" aria-hidden="true"></i> Products Management</h2>
+                            <p>Maintain catalog pricing and metadata used across all order entries.</p>
+                        </div>
+                    </header>
                     
                     <div class="products-header">
                         <button id="toggle-add-product" class="btn btn-primary">
@@ -571,16 +638,16 @@
                                     <div class="form-group">
                                         <label for="new-product-color"><i class="fas fa-palette"></i> Box Color</label>
                                         <div class="color-options">
-                                            <div class="color-option" data-color="#8B4513" style="background-color: #8B4513;"></div>
-                                            <div class="color-option" data-color="#6B8E23" style="background-color: #6B8E23;"></div>
-                                            <div class="color-option" data-color="#CD853F" style="background-color: #CD853F;"></div>
-                                            <div class="color-option" data-color="#8FBC8F" style="background-color: #8FBC8F;"></div>
-                                            <div class="color-option" data-color="#D2691E" style="background-color: #D2691E;"></div>
-                                            <div class="color-option" data-color="#2E8B57" style="background-color: #2E8B57;"></div>
-                                            <div class="color-option" data-color="#A0522D" style="background-color: #A0522D;"></div>
-                                            <div class="color-option" data-color="#808080" style="background-color: #808080;"></div>
+                                            <div class="color-option" data-color="#2563EB" style="background-color: #2563EB;"></div>
+                                            <div class="color-option" data-color="#1F9D57" style="background-color: #1F9D57;"></div>
+                                            <div class="color-option" data-color="#0EA5E9" style="background-color: #0EA5E9;"></div>
+                                            <div class="color-option" data-color="#6366F1" style="background-color: #6366F1;"></div>
+                                            <div class="color-option" data-color="#B7791F" style="background-color: #B7791F;"></div>
+                                            <div class="color-option" data-color="#C53030" style="background-color: #C53030;"></div>
+                                            <div class="color-option" data-color="#475569" style="background-color: #475569;"></div>
+                                            <div class="color-option" data-color="#0F172A" style="background-color: #0F172A;"></div>
                                         </div>
-                                        <input type="hidden" id="new-product-color" value="#8B4513" required>
+                                        <input type="hidden" id="new-product-color" value="#2563EB" required>
                                     </div>
                                     
                                     <div class="form-group">
@@ -601,7 +668,7 @@
                                     </div>
                                 </div>
                                 
-                                <div class="form-actions">
+                                <div class="form-actions sticky-mobile">
                                     <button type="submit" class="btn btn-primary">
                                         <i class="fas fa-plus"></i> Add Product
                                     </button>
@@ -644,6 +711,28 @@
                 </section>
             </div>
         </div>
+        <nav class="mobile-bottom-nav" aria-label="Mobile navigation">
+            <button type="button" class="mobile-nav-item active" data-section="dashboard" aria-current="page">
+                <i class="fas fa-tachometer-alt" aria-hidden="true"></i>
+                <span>Dashboard</span>
+            </button>
+            <button type="button" class="mobile-nav-item admin-only" data-section="add-order">
+                <i class="fas fa-plus-circle" aria-hidden="true"></i>
+                <span>Add</span>
+            </button>
+            <button type="button" class="mobile-nav-item" data-section="view-orders">
+                <i class="fas fa-list-alt" aria-hidden="true"></i>
+                <span>Orders</span>
+            </button>
+            <button type="button" class="mobile-nav-item" data-section="reports">
+                <i class="fas fa-chart-bar" aria-hidden="true"></i>
+                <span>Reports</span>
+            </button>
+            <button type="button" class="mobile-nav-item admin-only" data-section="products">
+                <i class="fas fa-box-open" aria-hidden="true"></i>
+                <span>Products</span>
+            </button>
+        </nav>
 
         <!-- Footer -->
         <footer class="footer">
@@ -656,11 +745,11 @@
     </div>
 
     <!-- Edit Order Modal -->
-    <div id="edit-modal" class="modal">
+    <div id="edit-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-order-title">
         <div class="modal-content">
             <div class="modal-header">
-                <h3><i class="fas fa-edit"></i> Edit Order</h3>
-                <span class="close-modal">&times;</span>
+                <h3 id="edit-order-title"><i class="fas fa-edit"></i> Edit Order</h3>
+                <button type="button" class="close-modal" aria-label="Close edit order dialog">&times;</button>
             </div>
             <div class="modal-body">
                 <!-- Edit form will be loaded here dynamically -->
@@ -669,11 +758,11 @@
     </div>
 
     <!-- Edit Product Modal -->
-    <div id="edit-product-modal" class="modal">
+    <div id="edit-product-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-product-title">
         <div class="modal-content">
             <div class="modal-header">
-                <h3><i class="fas fa-edit"></i> Edit Product</h3>
-                <span class="close-product-modal">&times;</span>
+                <h3 id="edit-product-title"><i class="fas fa-edit"></i> Edit Product</h3>
+                <button type="button" class="close-product-modal" aria-label="Close edit product dialog">&times;</button>
             </div>
             <div class="modal-body">
                 <!-- Edit product form will be loaded here dynamically -->
@@ -682,9 +771,9 @@
     </div>
 
     <!-- PDF Export Modal -->
-    <div id="pdf-export-modal" class="pdf-export-modal">
+    <div id="pdf-export-modal" class="pdf-export-modal" role="dialog" aria-modal="true" aria-labelledby="pdf-export-title">
         <div class="pdf-export-content">
-            <h3><i class="fas fa-file-pdf"></i> Export Report as PDF</h3>
+            <h3 id="pdf-export-title"><i class="fas fa-file-pdf"></i> Export Report as PDF</h3>
             
             <div class="pdf-export-options">
                 <button class="pdf-option-btn" data-type="summary">
@@ -699,12 +788,14 @@
             </div>
             
             <div class="pdf-export-actions">
-                <button id="cancel-export" class="btn btn-secondary">
+                <button id="cancel-export" class="btn btn-secondary" type="button">
                     <i class="fas fa-times"></i> Cancel
                 </button>
             </div>
         </div>
     </div>
+
+    <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
 
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>

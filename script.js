@@ -18,7 +18,8 @@ const loginPage = document.getElementById('login-page');
 const appContainer = document.getElementById('app');
 const currentDateEl = document.getElementById('current-date');
 const currentYearEl = document.getElementById('current-year');
-const navItems = document.querySelectorAll('.nav-menu li');
+const navItems = document.querySelectorAll('[data-section]');
+const sectionNavButtons = document.querySelectorAll('[data-section-nav]');
 const contentSections = document.querySelectorAll('.content-section');
 const orderForm = document.getElementById('order-form');
 const addProductForm = document.getElementById('add-product-form');
@@ -78,6 +79,14 @@ const logoutBtn = document.getElementById('logoutBtn');
 const sidebarLogoutBtn = document.getElementById('sidebarLogoutBtn');
 const loginTabs = document.querySelectorAll('.login-tab');
 const loginRoleSelect = document.getElementById('login-role');
+const installAppBtn = document.getElementById('installAppBtn');
+const networkStatusEl = document.getElementById('network-status');
+const pageTitleEl = document.getElementById('current-view-title');
+const pageDescriptionEl = document.getElementById('current-view-description');
+const toastRegion = document.getElementById('toast-region');
+const sidebar = document.getElementById('app-sidebar');
+const sidebarToggleBtn = document.getElementById('sidebarToggle');
+const sidebarOverlay = document.getElementById('sidebarOverlay');
 
 // Product toggle button
 const toggleAddProductBtn = document.getElementById('toggle-add-product');
@@ -99,6 +108,40 @@ let currentReportStartDate = '';
 let currentReportEndDate = '';
 let currentFilteredOrders = [];
 let currentUser = null;
+let deferredInstallPrompt = null;
+const MOBILE_BREAKPOINT = 1024;
+const MOBILE_TABLE_BREAKPOINT = 640;
+const MOBILE_KEYBOARD_THRESHOLD = 120;
+const MODAL_IDS = ['edit-modal', 'edit-product-modal', 'pdf-export-modal'];
+const TABLE_ADAPTERS = {
+    'orders-table': { pattern: 'cards', columns: 11 },
+    'pending-payments-table': { pattern: 'cards', columns: 7 },
+    'recent-orders-table': { pattern: 'cards', columns: 7 },
+    'report-table': { pattern: 'scroll', columns: 6 }
+};
+let mobileTableModeActive = false;
+const SECTION_META = {
+    'dashboard': {
+        title: 'Dashboard',
+        description: 'Track daily orders, revenue, and pending collections.'
+    },
+    'add-order': {
+        title: 'Add New Order',
+        description: 'Create a fresh order entry with billing and payment details.'
+    },
+    'view-orders': {
+        title: 'View Orders',
+        description: 'Search and filter historical orders by date, shop, product, and status.'
+    },
+    'reports': {
+        title: 'Reports',
+        description: 'Analyze revenue trends and generate downloadable report exports.'
+    },
+    'products': {
+        title: 'Products Management',
+        description: 'Maintain catalog pricing and product metadata used in orders.'
+    }
+};
 
 // Auth state
 const AUTH_STATE = {
@@ -109,6 +152,14 @@ const AUTH_STATE = {
 
 // Initialize the application
 document.addEventListener('DOMContentLoaded', function() {
+    registerServiceWorker();
+    initializePWAInstallPrompt();
+    initializeMobileSidebar();
+    initializeNetworkStatus();
+    initializeMobileViewportSupport();
+    initializeResponsiveTableAdapters();
+    setModalVisibilityState();
+
     // Check for saved theme
     const savedTheme = localStorage.getItem('theme');
     if (savedTheme === 'dark') {
@@ -121,6 +172,9 @@ document.addEventListener('DOMContentLoaded', function() {
 
     // Setup event listeners
     setupEventListeners();
+    setActiveNavigation('dashboard');
+    updatePageContext('dashboard');
+    showGlobalLoadingSkeletons();
     
     // Initialize chart
     initializeChart();
@@ -150,27 +204,24 @@ function setupEventListeners() {
         });
     });
     
-    // Navigation
+    // Navigation (sidebar + mobile)
     navItems.forEach(item => {
         item.addEventListener('click', () => {
-            if (!AUTH_STATE.isLoggedIn) {
-                showNotification('Please login first', 'warning');
-                return;
+            navigateToSection(item.getAttribute('data-section'));
+        });
+
+        item.addEventListener('keydown', (event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                navigateToSection(item.getAttribute('data-section'));
             }
-            
-            const sectionId = item.getAttribute('data-section');
-            const isAdminOnly = item.classList.contains('admin-only');
-            
-            if (isAdminOnly && AUTH_STATE.role !== 'admin') {
-                showNotification('You do not have permission to access this section', 'warning');
-                return;
-            }
-            
-            switchSection(sectionId);
-            
-            // Update active nav item
-            navItems.forEach(navItem => navItem.classList.remove('active'));
-            item.classList.add('active');
+        });
+    });
+
+    // Section-level action buttons
+    sectionNavButtons.forEach(button => {
+        button.addEventListener('click', () => {
+            navigateToSection(button.getAttribute('data-section-nav'));
         });
     });
     
@@ -355,6 +406,7 @@ function loginUser(username, role) {
     // Hide login page, show app
     loginPage.style.display = 'none';
     appContainer.style.display = 'flex';
+    closeMobileSidebar();
     
     // Set current date and year
     const now = new Date();
@@ -390,6 +442,7 @@ function loginUser(username, role) {
     
     // Update UI based on role
     updatePermissions();
+    switchSection('dashboard');
     
     showNotification(`Welcome ${username}! Logged in as ${role}`, 'success');
     
@@ -417,8 +470,563 @@ function handleLogout() {
     // Clear data
     allOrders = [];
     allProducts = [];
+
+    closeMobileSidebar();
+    setActiveNavigation('dashboard');
+    updatePageContext('dashboard');
+    showGlobalLoadingSkeletons();
     
     showNotification('Logged out successfully', 'info');
+}
+
+// Register service worker (only on secure web contexts)
+function registerServiceWorker() {
+    const isWebContext = window.location.protocol === 'http:' || window.location.protocol === 'https:';
+    if (!isWebContext || !('serviceWorker' in navigator)) {
+        return;
+    }
+
+    window.addEventListener('load', async () => {
+        try {
+            await navigator.serviceWorker.register('./service-worker.js');
+        } catch (error) {
+            console.error('Service worker registration failed:', error);
+        }
+    });
+}
+
+function initializePWAInstallPrompt() {
+    if (!installAppBtn) {
+        return;
+    }
+
+    if (isRunningStandalone()) {
+        hideInstallButton();
+        return;
+    }
+
+    window.addEventListener('beforeinstallprompt', (event) => {
+        event.preventDefault();
+        deferredInstallPrompt = event;
+        showInstallButton();
+    });
+
+    window.addEventListener('appinstalled', () => {
+        deferredInstallPrompt = null;
+        hideInstallButton();
+        showNotification('App installed successfully.', 'success');
+    });
+
+    installAppBtn.addEventListener('click', handleInstallApp);
+}
+
+function isRunningStandalone() {
+    return window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+}
+
+function showInstallButton() {
+    if (!installAppBtn) {
+        return;
+    }
+    installAppBtn.style.display = 'inline-flex';
+}
+
+function hideInstallButton() {
+    if (!installAppBtn) {
+        return;
+    }
+    installAppBtn.style.display = 'none';
+}
+
+async function handleInstallApp() {
+    if (!deferredInstallPrompt) {
+        showNotification('Install option is not available yet in this browser/session.', 'info');
+        return;
+    }
+
+    try {
+        deferredInstallPrompt.prompt();
+        const choiceResult = await deferredInstallPrompt.userChoice;
+
+        if (choiceResult.outcome === 'accepted') {
+            showNotification('Install request accepted.', 'success');
+        } else {
+            showNotification('Install canceled.', 'info');
+        }
+    } catch (error) {
+        console.error('Install prompt failed:', error);
+        showNotification('Unable to start install. Please try again.', 'error');
+    } finally {
+        deferredInstallPrompt = null;
+        hideInstallButton();
+    }
+}
+
+function initializeMobileSidebar() {
+    if (!sidebar || !sidebarToggleBtn || !sidebarOverlay) {
+        return;
+    }
+
+    sidebarToggleBtn.addEventListener('click', toggleMobileSidebar);
+    sidebarOverlay.addEventListener('click', closeMobileSidebar);
+
+    window.addEventListener('resize', () => {
+        if (!isMobileViewport()) {
+            closeMobileSidebar();
+        }
+    });
+
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+            closeMobileSidebar();
+            closeModal();
+            closeProductModal();
+            closePDFExportModal();
+        }
+    });
+}
+
+function initializeMobileViewportSupport() {
+    updateMobileViewportMetrics();
+    handleResponsiveTableViewportChange();
+
+    const syncViewport = () => {
+        updateMobileViewportMetrics();
+        ensureFocusedFieldVisible(false);
+        handleResponsiveTableViewportChange();
+    };
+
+    window.addEventListener('resize', syncViewport);
+    window.addEventListener('orientationchange', () => {
+        setTimeout(syncViewport, 160);
+    });
+
+    if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', syncViewport);
+        window.visualViewport.addEventListener('scroll', syncViewport);
+    }
+
+    document.addEventListener('focusin', (event) => {
+        if (!isEditableField(event.target)) {
+            return;
+        }
+
+        // Wait one frame so browser native focus scrolling can settle first.
+        setTimeout(() => ensureFocusedFieldVisible(true), 80);
+    }, true);
+
+    document.addEventListener('focusout', () => {
+        setTimeout(updateMobileViewportMetrics, 80);
+    }, true);
+}
+
+function updateMobileViewportMetrics() {
+    const visualViewport = window.visualViewport;
+    const visualHeight = visualViewport ? visualViewport.height : window.innerHeight;
+    const visualOffsetTop = visualViewport ? visualViewport.offsetTop : 0;
+    const bottomInset = Math.max(0, window.innerHeight - (visualHeight + visualOffsetTop));
+    const keyboardOpen = isMobileViewport() && bottomInset > MOBILE_KEYBOARD_THRESHOLD;
+
+    document.documentElement.style.setProperty('--keyboard-offset', `${Math.round(bottomInset)}px`);
+    document.documentElement.style.setProperty('--mobile-nav-offset', keyboardOpen ? '0px' : `${Math.round(bottomInset)}px`);
+    document.body.classList.toggle('keyboard-open', keyboardOpen);
+}
+
+function isEditableField(element) {
+    if (!element || !(element instanceof HTMLElement)) {
+        return false;
+    }
+
+    if (element.matches('input, textarea, select') && !element.disabled) {
+        return true;
+    }
+
+    if (element.isContentEditable) {
+        return true;
+    }
+
+    return false;
+}
+
+function getBottomObstructionHeight() {
+    let obstruction = 12;
+
+    const mobileNav = document.querySelector('.mobile-bottom-nav');
+    if (mobileNav && getComputedStyle(mobileNav).display !== 'none' && !document.body.classList.contains('keyboard-open')) {
+        obstruction += mobileNav.getBoundingClientRect().height;
+    }
+
+    const stickyActions = document.querySelector('.content-section.active .form-actions.sticky-mobile');
+    if (stickyActions && getComputedStyle(stickyActions).position === 'sticky') {
+        obstruction += stickyActions.getBoundingClientRect().height;
+    }
+
+    return obstruction;
+}
+
+function getTopObstructionHeight() {
+    const headerElement = document.querySelector('.header');
+    if (!headerElement) {
+        return 12;
+    }
+    return headerElement.getBoundingClientRect().height + 12;
+}
+
+function ensureFocusedFieldVisible(forceScroll = false) {
+    const activeElement = document.activeElement;
+    if (!isEditableField(activeElement)) {
+        return;
+    }
+
+    const viewportHeight = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+    const activeRect = activeElement.getBoundingClientRect();
+    const topClearance = getTopObstructionHeight();
+    const bottomClearance = getBottomObstructionHeight();
+    const isOutOfView = activeRect.top < topClearance || activeRect.bottom > (viewportHeight - bottomClearance);
+
+    if (!forceScroll && !isOutOfView) {
+        return;
+    }
+
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    activeElement.scrollIntoView({
+        block: 'center',
+        inline: 'nearest',
+        behavior: prefersReducedMotion ? 'auto' : 'smooth'
+    });
+}
+
+function setModalVisibilityState() {
+    const hasOpenModal = MODAL_IDS.some((modalId) => {
+        const modalElement = document.getElementById(modalId);
+        if (!modalElement) {
+            return false;
+        }
+        return getComputedStyle(modalElement).display !== 'none';
+    });
+
+    document.body.classList.toggle('modal-open', hasOpenModal);
+}
+
+function openDialogById(modalId) {
+    const modalElement = document.getElementById(modalId);
+    if (!modalElement) {
+        return;
+    }
+
+    modalElement.style.display = 'flex';
+    setModalVisibilityState();
+    updateMobileViewportMetrics();
+    ensureFocusedFieldVisible(true);
+}
+
+function closeDialogById(modalId) {
+    const modalElement = document.getElementById(modalId);
+    if (!modalElement) {
+        return;
+    }
+
+    modalElement.style.display = 'none';
+    setModalVisibilityState();
+    updateMobileViewportMetrics();
+}
+
+function isMobileViewport() {
+    return window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT}px)`).matches;
+}
+
+function isMobileTableViewport() {
+    return window.matchMedia(`(max-width: ${MOBILE_TABLE_BREAKPOINT}px)`).matches;
+}
+
+function getTableAdapter(tableId) {
+    return TABLE_ADAPTERS[tableId] || null;
+}
+
+function isCardTable(tableId) {
+    const adapter = getTableAdapter(tableId);
+    return !!adapter && adapter.pattern === 'cards';
+}
+
+function hasActiveOrderFilters() {
+    const dateFilter = document.getElementById('filter-date')?.value;
+    const productFilter = filterProductSelect?.value;
+    const shopFilter = document.getElementById('filter-shop')?.value.trim();
+    const paymentFilter = document.getElementById('filter-payment-status')?.value;
+
+    return !!(dateFilter || productFilter || shopFilter || paymentFilter);
+}
+
+function getDisplayedOrdersForRepaint() {
+    if (hasActiveOrderFilters()) {
+        return currentFilteredOrders;
+    }
+
+    if (filteredOrders.length > 0) {
+        return filteredOrders;
+    }
+
+    return allOrders;
+}
+
+function updateTableScrollHintState(container) {
+    if (!container) {
+        return;
+    }
+
+    const maxScrollLeft = Math.max(0, container.scrollWidth - container.clientWidth);
+    const atStart = container.scrollLeft <= 2;
+    const atEnd = maxScrollLeft - container.scrollLeft <= 2;
+
+    container.classList.toggle('mobile-scroll-start', atStart);
+    container.classList.toggle('mobile-scroll-end', atEnd);
+}
+
+function applyResponsiveTableClasses() {
+    const mobileTableViewport = isMobileTableViewport();
+
+    Object.entries(TABLE_ADAPTERS).forEach(([tableId, adapter]) => {
+        const table = document.getElementById(tableId);
+        if (!table) {
+            return;
+        }
+
+        const container = table.closest('.table-container');
+        if (!container) {
+            return;
+        }
+
+        const useCards = mobileTableViewport && adapter.pattern === 'cards';
+        const useScrollHint = mobileTableViewport && adapter.pattern === 'scroll';
+
+        table.classList.toggle('mobile-table-cards', useCards);
+        container.classList.toggle('mobile-scroll-hint', useScrollHint);
+
+        if (useScrollHint) {
+            updateTableScrollHintState(container);
+        } else {
+            container.classList.remove('mobile-scroll-start', 'mobile-scroll-end');
+        }
+    });
+}
+
+function refreshResponsiveTableViews() {
+    if (!AUTH_STATE.isLoggedIn) {
+        applyResponsiveTableClasses();
+        return;
+    }
+
+    displayOrders(getDisplayedOrdersForRepaint());
+    updatePendingPayments();
+    updateRecentOrders(allOrders.slice(0, 5));
+
+    if (currentReportStartDate && currentReportEndDate) {
+        updateReportTable(currentReportOrders);
+    } else {
+        applyResponsiveTableClasses();
+    }
+}
+
+function handleResponsiveTableViewportChange() {
+    const nextMode = isMobileTableViewport();
+
+    if (nextMode === mobileTableModeActive) {
+        applyResponsiveTableClasses();
+        return;
+    }
+
+    mobileTableModeActive = nextMode;
+    refreshResponsiveTableViews();
+}
+
+function initializeResponsiveTableAdapters() {
+    mobileTableModeActive = isMobileTableViewport();
+
+    Object.keys(TABLE_ADAPTERS).forEach((tableId) => {
+        const table = document.getElementById(tableId);
+        const container = table ? table.closest('.table-container') : null;
+        if (!container) {
+            return;
+        }
+
+        container.addEventListener('scroll', () => {
+            if (container.classList.contains('mobile-scroll-hint')) {
+                updateTableScrollHintState(container);
+            }
+        }, { passive: true });
+    });
+
+    applyResponsiveTableClasses();
+}
+
+function toggleMobileSidebar() {
+    if (!isMobileViewport()) {
+        return;
+    }
+
+    if (sidebar.classList.contains('open')) {
+        closeMobileSidebar();
+    } else {
+        openMobileSidebar();
+    }
+}
+
+function openMobileSidebar() {
+    if (!sidebar || !sidebarToggleBtn || !sidebarOverlay) {
+        return;
+    }
+
+    sidebar.classList.add('open');
+    sidebarOverlay.classList.add('active');
+    sidebarToggleBtn.setAttribute('aria-expanded', 'true');
+    sidebarToggleBtn.setAttribute('aria-label', 'Close navigation menu');
+    sidebarToggleBtn.innerHTML = '<i class="fas fa-times"></i>';
+    document.body.classList.add('sidebar-open');
+}
+
+function closeMobileSidebar() {
+    if (!sidebar || !sidebarToggleBtn || !sidebarOverlay) {
+        return;
+    }
+
+    sidebar.classList.remove('open');
+    sidebarOverlay.classList.remove('active');
+    sidebarToggleBtn.setAttribute('aria-expanded', 'false');
+    sidebarToggleBtn.setAttribute('aria-label', 'Open navigation menu');
+    sidebarToggleBtn.innerHTML = '<i class="fas fa-bars"></i>';
+    document.body.classList.remove('sidebar-open');
+}
+
+function navigateToSection(sectionId) {
+    if (!sectionId) {
+        return;
+    }
+
+    if (!AUTH_STATE.isLoggedIn) {
+        showNotification('Please login first', 'warning');
+        return;
+    }
+
+    const targetItems = Array.from(navItems).filter(item => item.getAttribute('data-section') === sectionId);
+    const isAdminOnly = targetItems.some(item => item.classList.contains('admin-only'));
+    if (isAdminOnly && AUTH_STATE.role !== 'admin') {
+        showNotification('You do not have permission to access this section', 'warning');
+        return;
+    }
+
+    switchSection(sectionId);
+    closeMobileSidebar();
+}
+
+function setActiveNavigation(sectionId) {
+    navItems.forEach(item => {
+        const isActive = item.getAttribute('data-section') === sectionId;
+        item.classList.toggle('active', isActive);
+        if (isActive) {
+            item.setAttribute('aria-current', 'page');
+        } else {
+            item.removeAttribute('aria-current');
+        }
+    });
+}
+
+function getActiveSectionId() {
+    return document.querySelector('.content-section.active')?.id || 'dashboard';
+}
+
+function updatePageContext(sectionId) {
+    const metadata = SECTION_META[sectionId] || SECTION_META.dashboard;
+    if (pageTitleEl) {
+        pageTitleEl.textContent = metadata.title;
+    }
+    if (pageDescriptionEl) {
+        pageDescriptionEl.textContent = metadata.description;
+    }
+}
+
+function initializeNetworkStatus() {
+    window.addEventListener('online', updateNetworkStatus);
+    window.addEventListener('offline', updateNetworkStatus);
+    updateNetworkStatus();
+}
+
+function updateNetworkStatus() {
+    if (!networkStatusEl) {
+        return;
+    }
+
+    const isOnline = navigator.onLine;
+    networkStatusEl.textContent = isOnline ? 'Online' : 'Offline';
+    networkStatusEl.classList.toggle('status-online', isOnline);
+    networkStatusEl.classList.toggle('status-offline', !isOnline);
+}
+
+function renderTableSkeleton(tableBody, columnCount, rows = 4) {
+    if (!tableBody) {
+        return;
+    }
+
+    const tableId = tableBody.closest('table')?.id;
+    const useMobileCardSkeleton = !!tableId && isMobileTableViewport() && isCardTable(tableId);
+    const colspan = getTableAdapter(tableId)?.columns || columnCount;
+
+    const skeletonRows = Array.from({ length: rows }, () => {
+        if (useMobileCardSkeleton) {
+            return `
+                <tr class="skeleton-row mobile-table-row">
+                    <td colspan="${colspan}" class="mobile-card-cell">
+                        <div class="mobile-row-card skeleton-card">
+                            <span class="skeleton skeleton-title"></span>
+                            <div class="mobile-row-grid">
+                                <span class="skeleton skeleton-text"></span>
+                                <span class="skeleton skeleton-text"></span>
+                                <span class="skeleton skeleton-text"></span>
+                            </div>
+                            <span class="skeleton skeleton-text"></span>
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }
+
+        return `
+            <tr class="skeleton-row">
+                ${Array.from({ length: columnCount }, () => '<td><span class="skeleton skeleton-text"></span></td>').join('')}
+            </tr>
+        `;
+    }).join('');
+
+    tableBody.innerHTML = skeletonRows;
+}
+
+function showProductsSkeleton() {
+    if (!productsContainer) {
+        return;
+    }
+
+    productsContainer.innerHTML = `
+        <div class="products-skeleton-grid">
+            ${Array.from({ length: 4 }, () => `
+                <article class="product-card skeleton-card">
+                    <div class="skeleton skeleton-block"></div>
+                    <div class="product-body">
+                        <span class="skeleton skeleton-title"></span>
+                        <span class="skeleton skeleton-text"></span>
+                        <span class="skeleton skeleton-text"></span>
+                    </div>
+                </article>
+            `).join('')}
+        </div>
+    `;
+}
+
+function showGlobalLoadingSkeletons() {
+    renderTableSkeleton(ordersTableBody, 11);
+    renderTableSkeleton(recentOrdersTableBody, 7, 3);
+    renderTableSkeleton(pendingPaymentsTableBody, 7, 3);
+    renderTableSkeleton(reportTableBody, 6, 3);
+    applyResponsiveTableClasses();
+    showProductsSkeleton();
 }
 
 // Check admin permission
@@ -440,15 +1048,19 @@ function checkAdminPermission(action) {
 function updatePermissions() {
     const isAdmin = AUTH_STATE.role === 'admin';
     
-    // Show/hide admin-only navigation items
-    document.querySelectorAll('.nav-menu li.admin-only').forEach(item => {
-        item.style.display = isAdmin ? 'flex' : 'none';
+    // Show/hide admin-only navigation and actions
+    document.querySelectorAll('.admin-only').forEach(item => {
+        item.style.display = isAdmin ? '' : 'none';
     });
     
     // Show/hide add product button
     if (toggleAddProductBtn) {
         toggleAddProductBtn.style.display = isAdmin ? 'inline-flex' : 'none';
     }
+
+    document.querySelectorAll('[data-section-nav="add-order"]').forEach(button => {
+        button.style.display = isAdmin ? 'inline-flex' : 'none';
+    });
     
     // Disable edit buttons for non-admin
     if (!isAdmin) {
@@ -467,6 +1079,21 @@ function updatePermissions() {
         // Disable PDF export buttons
         if (exportFilteredPdfBtn) exportFilteredPdfBtn.disabled = true;
         if (exportPdfBtn) exportPdfBtn.disabled = true;
+    } else {
+        document.querySelectorAll('.edit-order, .delete-order, .mark-paid, .btn-edit-product, .btn-delete-product, .btn-collect, #update-price-btn').forEach(btn => {
+            btn.style.opacity = '';
+            btn.style.cursor = '';
+            btn.disabled = false;
+        });
+
+        document.querySelectorAll('.update-prices-section input, .update-prices-section select').forEach(el => {
+            el.disabled = false;
+        });
+    }
+
+    const activeAdminSection = ['add-order', 'products'].includes(getActiveSectionId());
+    if (!isAdmin && activeAdminSection) {
+        navigateToSection('dashboard');
     }
 }
 
@@ -489,12 +1116,12 @@ function showPDFExportModal() {
         return;
     }
     
-    document.getElementById('pdf-export-modal').style.display = 'flex';
+    openDialogById('pdf-export-modal');
 }
 
 // Close PDF Export Modal
 function closePDFExportModal() {
-    document.getElementById('pdf-export-modal').style.display = 'none';
+    closeDialogById('pdf-export-modal');
 }
 
 // Export to PDF
@@ -516,7 +1143,7 @@ function exportToPDF(exportType = 'both') {
         
         // Set up document
         doc.setFontSize(20);
-        doc.setTextColor(75, 53, 42);
+        doc.setTextColor(37, 99, 235);
         doc.text('MG PRODUCTS - Sales Report', 105, 20, { align: 'center' });
         
         doc.setFontSize(12);
@@ -530,7 +1157,7 @@ function exportToPDF(exportType = 'both') {
         if (exportType === 'summary' || exportType === 'both') {
             // Add summary section
             doc.setFontSize(16);
-            doc.setTextColor(75, 53, 42);
+            doc.setTextColor(37, 99, 235);
             doc.text('Report Summary', 20, yPos);
             
             doc.setFontSize(12);
@@ -566,7 +1193,7 @@ function exportToPDF(exportType = 'both') {
                     ['Pending Amount', `Rs. ${pendingAmount.toFixed(2)}`]
                 ],
                 theme: 'grid',
-                headStyles: { fillColor: [75, 53, 42] },
+                headStyles: { fillColor: [37, 99, 235] },
                 margin: { left: 20, right: 20 }
             });
             
@@ -581,7 +1208,7 @@ function exportToPDF(exportType = 'both') {
             }
             
             doc.setFontSize(16);
-            doc.setTextColor(75, 53, 42);
+            doc.setTextColor(37, 99, 235);
             doc.text('Detailed Orders Report', 20, yPos);
             
             // Prepare table data
@@ -604,7 +1231,7 @@ function exportToPDF(exportType = 'both') {
                 head: [['Date', 'Shop', 'Product', 'Qty', 'Rate', 'Total', 'Status']],
                 body: tableData,
                 theme: 'grid',
-                headStyles: { fillColor: [75, 53, 42] },
+                headStyles: { fillColor: [37, 99, 235] },
                 columnStyles: {
                     0: { cellWidth: 25 },
                     1: { cellWidth: 30 },
@@ -684,7 +1311,7 @@ function exportFilteredOrdersPDF() {
         
         // Set up document
         doc.setFontSize(20);
-        doc.setTextColor(75, 53, 42);
+        doc.setTextColor(37, 99, 235);
         doc.text('MG PRODUCTS - Filtered Orders Report', 105, 20, { align: 'center' });
         
         doc.setFontSize(12);
@@ -694,7 +1321,7 @@ function exportFilteredOrdersPDF() {
         
         // Add filter summary
         doc.setFontSize(14);
-        doc.setTextColor(75, 53, 42);
+        doc.setTextColor(37, 99, 235);
         doc.text('Filter Summary', 20, 45);
         
         doc.setFontSize(12);
@@ -727,7 +1354,7 @@ function exportFilteredOrdersPDF() {
                 ['Pending Amount', `Rs. ${pendingAmount.toFixed(2)}`]
             ],
             theme: 'grid',
-            headStyles: { fillColor: [75, 53, 42] },
+            headStyles: { fillColor: [37, 99, 235] },
             margin: { left: 20, right: 20 }
         });
         
@@ -735,7 +1362,7 @@ function exportFilteredOrdersPDF() {
         
         // Add detailed orders
         doc.setFontSize(16);
-        doc.setTextColor(75, 53, 42);
+        doc.setTextColor(37, 99, 235);
         doc.text('Filtered Orders Details', 20, yPos);
         
         // Prepare table data
@@ -761,7 +1388,7 @@ function exportFilteredOrdersPDF() {
             head: [['Date', 'Shop', 'Product', 'Bill No.', 'Qty', 'Rate', 'Total', 'Paid Date', 'Status', 'Note']],
             body: tableData,
             theme: 'grid',
-            headStyles: { fillColor: [75, 53, 42] },
+            headStyles: { fillColor: [37, 99, 235] },
             columnStyles: {
                 0: { cellWidth: 20 },
                 1: { cellWidth: 25 },
@@ -810,6 +1437,8 @@ function exportFilteredOrdersPDF() {
 // Load products from Firebase
 function loadProducts() {
     if (!AUTH_STATE.isLoggedIn) return;
+
+    showProductsSkeleton();
     
     const productsQuery = query(collection(db, "products"), orderBy("name"));
     
@@ -852,7 +1481,7 @@ async function createDefaultProducts() {
             name: "Watalappan",
             price: 95,
             description: "Traditional Sri Lankan dessert made with coconut milk, jaggery, and eggs.",
-            color: "#8B4513",
+            color: "#2563EB",
             icon: "fa-utensils",
             createdAt: serverTimestamp()
         },
@@ -860,7 +1489,7 @@ async function createDefaultProducts() {
             name: "Jelly-Pudding",
             price: 95,
             description: "Refreshing jelly-based pudding with layers of fruit flavors.",
-            color: "#6B8E23",
+            color: "#1F9D57",
             icon: "fa-cookie-bite",
             createdAt: serverTimestamp()
         },
@@ -868,7 +1497,7 @@ async function createDefaultProducts() {
             name: "Biscuit Pudding",
             price: 100,
             description: "Delicious layered pudding made with biscuits and cream.",
-            color: "#CD853F",
+            color: "#6366F1",
             icon: "fa-birthday-cake",
             createdAt: serverTimestamp()
         }
@@ -941,10 +1570,10 @@ function updateProductCards() {
                     <strong>Rs. ${product.price}</strong>
                 </div>
                 <div class="product-actions">
-                    <button class="btn-edit-product" data-id="${product.id}" ${AUTH_STATE.role !== 'admin' ? 'disabled' : ''}>
+                    <button type="button" class="btn-edit-product" data-id="${product.id}" aria-label="Edit ${product.name}" ${AUTH_STATE.role !== 'admin' ? 'disabled' : ''}>
                         <i class="fas fa-edit"></i> Edit
                     </button>
-                    <button class="btn-delete-product" data-id="${product.id}" ${AUTH_STATE.role !== 'admin' ? 'disabled' : ''}>
+                    <button type="button" class="btn-delete-product" data-id="${product.id}" aria-label="Delete ${product.name}" ${AUTH_STATE.role !== 'admin' ? 'disabled' : ''}>
                         <i class="fas fa-trash"></i> Delete
                     </button>
                 </div>
@@ -1072,16 +1701,16 @@ function editProduct(productId) {
                 <div class="form-group">
                     <label for="edit-product-color"><i class="fas fa-palette"></i> Box Color</label>
                     <div class="color-options">
-                        <div class="color-option" data-color="#8B4513" style="background-color: #8B4513;"></div>
-                        <div class="color-option" data-color="#6B8E23" style="background-color: #6B8E23;"></div>
-                        <div class="color-option" data-color="#CD853F" style="background-color: #CD853F;"></div>
-                        <div class="color-option" data-color="#8FBC8F" style="background-color: #8FBC8F;"></div>
-                        <div class="color-option" data-color="#D2691E" style="background-color: #D2691E;"></div>
-                        <div class="color-option" data-color="#2E8B57" style="background-color: #2E8B57;"></div>
-                        <div class="color-option" data-color="#A0522D" style="background-color: #A0522D;"></div>
-                        <div class="color-option" data-color="#808080" style="background-color: #808080;"></div>
+                        <div class="color-option" data-color="#2563EB" style="background-color: #2563EB;"></div>
+                        <div class="color-option" data-color="#1F9D57" style="background-color: #1F9D57;"></div>
+                        <div class="color-option" data-color="#0EA5E9" style="background-color: #0EA5E9;"></div>
+                        <div class="color-option" data-color="#6366F1" style="background-color: #6366F1;"></div>
+                        <div class="color-option" data-color="#B7791F" style="background-color: #B7791F;"></div>
+                        <div class="color-option" data-color="#C53030" style="background-color: #C53030;"></div>
+                        <div class="color-option" data-color="#475569" style="background-color: #475569;"></div>
+                        <div class="color-option" data-color="#0F172A" style="background-color: #0F172A;"></div>
                     </div>
-                    <input type="hidden" id="edit-product-color" value="${product.color || '#8B4513'}" required>
+                    <input type="hidden" id="edit-product-color" value="${product.color || '#2563EB'}" required>
                 </div>
                 
                 <div class="form-group">
@@ -1156,7 +1785,7 @@ function editProduct(productId) {
     document.querySelector('#edit-product-form .close-product-modal').addEventListener('click', closeProductModal);
     
     // Show modal
-    document.getElementById('edit-product-modal').style.display = 'flex';
+    openDialogById('edit-product-modal');
 }
 
 // Update product in Firebase
@@ -1338,12 +1967,12 @@ async function updateProductPrice() {
 
 // Close product modal
 function closeProductModal() {
-    document.getElementById('edit-product-modal').style.display = 'none';
+    closeDialogById('edit-product-modal');
 }
 
 // Close modal
 function closeModal() {
-    document.getElementById('edit-modal').style.display = 'none';
+    closeDialogById('edit-modal');
 }
 
 // Switch between sections
@@ -1354,6 +1983,9 @@ function switchSection(sectionId) {
             section.classList.add('active');
         }
     });
+
+    setActiveNavigation(sectionId);
+    updatePageContext(sectionId);
     
     // Refresh data for certain sections
     if (sectionId === 'dashboard') {
@@ -1383,6 +2015,10 @@ function updateRateByProduct() {
 // Load orders from Firebase
 function loadOrders() {
     if (!AUTH_STATE.isLoggedIn) return;
+
+    renderTableSkeleton(ordersTableBody, 11);
+    renderTableSkeleton(recentOrdersTableBody, 7, 3);
+    renderTableSkeleton(pendingPaymentsTableBody, 7, 3);
     
     const ordersQuery = query(collection(db, "orders"), orderBy("date", "desc"));
     
@@ -1407,6 +2043,92 @@ function loadOrders() {
 }
 
 // Display orders in table
+function renderOrderDesktopRow(order, paymentStatus, statusBadge, editDisabled, deleteDisabled, markPaidDisabled) {
+    return `
+        <td>${formatDate(order.date)}</td>
+        <td>${order.shopName}</td>
+        <td>${order.product}</td>
+        <td>${order.billNumber}</td>
+        <td>${order.quantity}</td>
+        <td>Rs. ${order.rate}</td>
+        <td>Rs. ${order.total}</td>
+        <td>${order.paidDate ? formatDate(order.paidDate) : '-'}</td>
+        <td>${statusBadge}</td>
+        <td>${order.note || '-'}</td>
+        <td>
+            <button class="btn-action edit-order" data-id="${order.id}" aria-label="Edit order" ${editDisabled}>
+                <i class="fas fa-edit"></i>
+            </button>
+            <button class="btn-action delete-order" data-id="${order.id}" aria-label="Delete order" ${deleteDisabled}>
+                <i class="fas fa-trash"></i>
+            </button>
+            <button class="btn-action mark-paid" data-id="${order.id}" data-status="${paymentStatus}" aria-label="${paymentStatus === 'paid' ? 'Mark as unpaid' : 'Mark as paid'}" ${markPaidDisabled}>
+                <i class="fas ${paymentStatus === 'paid' ? 'fa-undo' : 'fa-check'}"></i>
+            </button>
+        </td>
+    `;
+}
+
+function renderOrderMobileRow(order, paymentStatus, statusBadge, editDisabled, deleteDisabled, markPaidDisabled) {
+    const noteText = order.note ? order.note : '-';
+    const markPaidText = paymentStatus === 'paid' ? 'Mark Unpaid' : 'Mark Paid';
+
+    return `
+        <td colspan="11" class="mobile-card-cell">
+            <article class="mobile-row-card" role="group" aria-label="Order ${order.billNumber} for ${order.shopName}">
+                <div class="mobile-row-head">
+                    <p class="mobile-row-title">${order.shopName}</p>
+                    <span class="mobile-row-status">${statusBadge}</span>
+                </div>
+                <div class="mobile-row-grid">
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Date</span>
+                        <span class="mobile-row-value">${formatDate(order.date)}</span>
+                    </div>
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Product</span>
+                        <span class="mobile-row-value">${order.product}</span>
+                    </div>
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Bill No.</span>
+                        <span class="mobile-row-value">${order.billNumber}</span>
+                    </div>
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Qty</span>
+                        <span class="mobile-row-value">${order.quantity}</span>
+                    </div>
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Total</span>
+                        <span class="mobile-row-value">Rs. ${order.total}</span>
+                    </div>
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Paid Date</span>
+                        <span class="mobile-row-value">${order.paidDate ? formatDate(order.paidDate) : '-'}</span>
+                    </div>
+                    <div class="mobile-row-field mobile-row-field-full">
+                        <span class="mobile-row-label">Note</span>
+                        <span class="mobile-row-value">${noteText}</span>
+                    </div>
+                </div>
+                <div class="mobile-row-actions" role="group" aria-label="Order actions">
+                    <button class="btn-action edit-order mobile-row-action" data-id="${order.id}" aria-label="Edit order" ${editDisabled}>
+                        <i class="fas fa-edit" aria-hidden="true"></i>
+                        <span>Edit</span>
+                    </button>
+                    <button class="btn-action delete-order mobile-row-action" data-id="${order.id}" aria-label="Delete order" ${deleteDisabled}>
+                        <i class="fas fa-trash" aria-hidden="true"></i>
+                        <span>Delete</span>
+                    </button>
+                    <button class="btn-action mark-paid mobile-row-action" data-id="${order.id}" data-status="${paymentStatus}" aria-label="${paymentStatus === 'paid' ? 'Mark as unpaid' : 'Mark as paid'}" ${markPaidDisabled}>
+                        <i class="fas ${paymentStatus === 'paid' ? 'fa-undo' : 'fa-check'}" aria-hidden="true"></i>
+                        <span>${markPaidText}</span>
+                    </button>
+                </div>
+            </article>
+        </td>
+    `;
+}
+
 function displayOrders(orders) {
     ordersTableBody.innerHTML = '';
     filteredOrders = orders;
@@ -1415,13 +2137,16 @@ function displayOrders(orders) {
     if (orders.length === 0) {
         ordersTableBody.innerHTML = `
             <tr>
-                <td colspan="11" style="text-align: center; padding: 2rem;">
-                    <i class="fas fa-inbox" style="font-size: 3rem; color: #ccc; margin-bottom: 1rem;"></i>
-                    <p>No orders found</p>
+                <td colspan="11">
+                    <div class="empty-state">
+                        <i class="fas fa-inbox" aria-hidden="true"></i>
+                        <p>No orders found for the selected filters.</p>
+                    </div>
                 </td>
             </tr>
         `;
         updateFilterSummary(orders);
+        applyResponsiveTableClasses();
         return;
     }
     
@@ -1436,29 +2161,12 @@ function displayOrders(orders) {
         const deleteDisabled = AUTH_STATE.role !== 'admin' ? 'disabled' : '';
         const markPaidDisabled = AUTH_STATE.role !== 'admin' ? 'disabled' : '';
         
-        row.innerHTML = `
-            <td>${formatDate(order.date)}</td>
-            <td>${order.shopName}</td>
-            <td>${order.product}</td>
-            <td>${order.billNumber}</td>
-            <td>${order.quantity}</td>
-            <td>Rs. ${order.rate}</td>
-            <td>Rs. ${order.total}</td>
-            <td>${order.paidDate ? formatDate(order.paidDate) : '-'}</td>
-            <td>${statusBadge}</td>
-            <td>${order.note || '-'}</td>
-            <td>
-                <button class="btn-action edit-order" data-id="${order.id}" ${editDisabled}>
-                    <i class="fas fa-edit"></i>
-                </button>
-                <button class="btn-action delete-order" data-id="${order.id}" ${deleteDisabled}>
-                    <i class="fas fa-trash"></i>
-                </button>
-                <button class="btn-action mark-paid" data-id="${order.id}" data-status="${paymentStatus}" ${markPaidDisabled}>
-                    <i class="fas ${paymentStatus === 'paid' ? 'fa-undo' : 'fa-check'}"></i>
-                </button>
-            </td>
-        `;
+        if (isMobileTableViewport()) {
+            row.classList.add('mobile-table-row');
+            row.innerHTML = renderOrderMobileRow(order, paymentStatus, statusBadge, editDisabled, deleteDisabled, markPaidDisabled);
+        } else {
+            row.innerHTML = renderOrderDesktopRow(order, paymentStatus, statusBadge, editDisabled, deleteDisabled, markPaidDisabled);
+        }
         
         ordersTableBody.appendChild(row);
     });
@@ -1470,6 +2178,7 @@ function displayOrders(orders) {
     
     // Update filter summary
     updateFilterSummary(orders);
+    applyResponsiveTableClasses();
 }
 
 // Update filter summary
@@ -1527,6 +2236,59 @@ function attachOrderActionListeners() {
 }
 
 // Update pending payments table in dashboard
+function renderPendingPaymentDesktopRow(order, daysPending, daysClass, collectDisabled) {
+    return `
+        <td><strong>${order.shopName}</strong></td>
+        <td>${formatDate(order.date)}</td>
+        <td>${order.product}</td>
+        <td>${order.quantity}</td>
+        <td><strong>Rs. ${order.total}</strong></td>
+        <td><span class="days-pending ${daysClass}">${daysPending} days</span></td>
+        <td>
+            <button class="btn-collect" data-id="${order.id}" ${collectDisabled}>
+                <i class="fas fa-money-bill-wave"></i> Mark as Paid
+            </button>
+        </td>
+    `;
+}
+
+function renderPendingPaymentMobileRow(order, daysPending, daysClass, collectDisabled) {
+    return `
+        <td colspan="7" class="mobile-card-cell">
+            <article class="mobile-row-card" role="group" aria-label="Pending payment for ${order.shopName}">
+                <div class="mobile-row-head">
+                    <p class="mobile-row-title">${order.shopName}</p>
+                    <span class="mobile-row-status"><span class="days-pending ${daysClass}">${daysPending} days</span></span>
+                </div>
+                <div class="mobile-row-grid">
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Order Date</span>
+                        <span class="mobile-row-value">${formatDate(order.date)}</span>
+                    </div>
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Product</span>
+                        <span class="mobile-row-value">${order.product}</span>
+                    </div>
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Quantity</span>
+                        <span class="mobile-row-value">${order.quantity}</span>
+                    </div>
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Total</span>
+                        <span class="mobile-row-value">Rs. ${order.total}</span>
+                    </div>
+                </div>
+                <div class="mobile-row-actions" role="group" aria-label="Payment actions">
+                    <button class="btn-collect mobile-row-action mobile-row-action-full" data-id="${order.id}" ${collectDisabled}>
+                        <i class="fas fa-money-bill-wave" aria-hidden="true"></i>
+                        <span>Mark as Paid</span>
+                    </button>
+                </div>
+            </article>
+        </td>
+    `;
+}
+
 function updatePendingPayments() {
     pendingPaymentsTableBody.innerHTML = '';
     
@@ -1539,12 +2301,15 @@ function updatePendingPayments() {
     if (nonPaidOrders.length === 0) {
         pendingPaymentsTableBody.innerHTML = `
             <tr>
-                <td colspan="7" style="text-align: center; padding: 1.5rem;">
-                    <i class="fas fa-check-circle" style="font-size: 2rem; color: #6B8E23; margin-bottom: 1rem;"></i>
-                    <p>No pending payments! All orders are paid.</p>
+                <td colspan="7">
+                    <div class="empty-state compact">
+                        <i class="fas fa-check-circle" aria-hidden="true"></i>
+                        <p>No pending payments. All current orders are settled.</p>
+                    </div>
                 </td>
             </tr>
         `;
+        applyResponsiveTableClasses();
         return;
     }
     
@@ -1557,19 +2322,12 @@ function updatePendingPayments() {
         
         const collectDisabled = AUTH_STATE.role !== 'admin' ? 'disabled' : '';
         
-        row.innerHTML = `
-            <td><strong>${order.shopName}</strong></td>
-            <td>${formatDate(order.date)}</td>
-            <td>${order.product}</td>
-            <td>${order.quantity}</td>
-            <td><strong>Rs. ${order.total}</strong></td>
-            <td><span class="days-pending ${daysClass}">${daysPending} days</span></td>
-            <td>
-                <button class="btn-collect" data-id="${order.id}" ${collectDisabled}>
-                    <i class="fas fa-money-bill-wave"></i> Mark as Paid
-                </button>
-            </td>
-        `;
+        if (isMobileTableViewport()) {
+            row.classList.add('mobile-table-row');
+            row.innerHTML = renderPendingPaymentMobileRow(order, daysPending, daysClass, collectDisabled);
+        } else {
+            row.innerHTML = renderPendingPaymentDesktopRow(order, daysPending, daysClass, collectDisabled);
+        }
         
         pendingPaymentsTableBody.appendChild(row);
     });
@@ -1583,6 +2341,8 @@ function updatePendingPayments() {
             });
         });
     }
+
+    applyResponsiveTableClasses();
 }
 
 // Mark order as paid (for dashboard quick action)
@@ -1636,17 +2396,75 @@ async function togglePaymentStatus(orderId, currentStatus) {
 }
 
 // Update recent orders
+function renderRecentOrderDesktopRow(order, paymentStatus, statusBadge, markPaidDisabled) {
+    return `
+        <td>${formatDate(order.date)}</td>
+        <td>${order.shopName}</td>
+        <td>${order.product}</td>
+        <td>${order.quantity}</td>
+        <td>Rs. ${order.total}</td>
+        <td>${statusBadge}</td>
+        <td>
+            <button class="btn-action mark-paid compact" data-id="${order.id}" data-status="${paymentStatus}" ${markPaidDisabled}>
+                <i class="fas ${paymentStatus === 'paid' ? 'fa-undo' : 'fa-check'}"></i> ${paymentStatus === 'paid' ? 'Mark Unpaid' : 'Mark Paid'}
+            </button>
+        </td>
+    `;
+}
+
+function renderRecentOrderMobileRow(order, paymentStatus, statusBadge, markPaidDisabled) {
+    const markPaidText = paymentStatus === 'paid' ? 'Mark Unpaid' : 'Mark Paid';
+
+    return `
+        <td colspan="7" class="mobile-card-cell">
+            <article class="mobile-row-card" role="group" aria-label="Recent order from ${order.shopName}">
+                <div class="mobile-row-head">
+                    <p class="mobile-row-title">${order.shopName}</p>
+                    <span class="mobile-row-status">${statusBadge}</span>
+                </div>
+                <div class="mobile-row-grid">
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Date</span>
+                        <span class="mobile-row-value">${formatDate(order.date)}</span>
+                    </div>
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Product</span>
+                        <span class="mobile-row-value">${order.product}</span>
+                    </div>
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Quantity</span>
+                        <span class="mobile-row-value">${order.quantity}</span>
+                    </div>
+                    <div class="mobile-row-field">
+                        <span class="mobile-row-label">Total</span>
+                        <span class="mobile-row-value">Rs. ${order.total}</span>
+                    </div>
+                </div>
+                <div class="mobile-row-actions" role="group" aria-label="Recent order actions">
+                    <button class="btn-action mark-paid compact mobile-row-action mobile-row-action-full" data-id="${order.id}" data-status="${paymentStatus}" ${markPaidDisabled}>
+                        <i class="fas ${paymentStatus === 'paid' ? 'fa-undo' : 'fa-check'}" aria-hidden="true"></i>
+                        <span>${markPaidText}</span>
+                    </button>
+                </div>
+            </article>
+        </td>
+    `;
+}
+
 function updateRecentOrders(orders) {
     recentOrdersTableBody.innerHTML = '';
     
     if (orders.length === 0) {
         recentOrdersTableBody.innerHTML = `
             <tr>
-                <td colspan="7" style="text-align: center; padding: 1rem;">
-                    No recent orders
+                <td colspan="7">
+                    <div class="empty-state compact">
+                        <p>No recent orders yet.</p>
+                    </div>
                 </td>
             </tr>
         `;
+        applyResponsiveTableClasses();
         return;
     }
     
@@ -1658,19 +2476,12 @@ function updateRecentOrders(orders) {
         
         const markPaidDisabled = AUTH_STATE.role !== 'admin' ? 'disabled' : '';
         
-        row.innerHTML = `
-            <td>${formatDate(order.date)}</td>
-            <td>${order.shopName}</td>
-            <td>${order.product}</td>
-            <td>${order.quantity}</td>
-            <td>Rs. ${order.total}</td>
-            <td>${statusBadge}</td>
-            <td>
-                <button class="btn-action mark-paid" data-id="${order.id}" data-status="${paymentStatus}" style="padding: 3px 6px; font-size: 0.8rem;" ${markPaidDisabled}>
-                    <i class="fas ${paymentStatus === 'paid' ? 'fa-undo' : 'fa-check'}"></i> ${paymentStatus === 'paid' ? 'Mark Unpaid' : 'Mark Paid'}
-                </button>
-            </td>
-        `;
+        if (isMobileTableViewport()) {
+            row.classList.add('mobile-table-row');
+            row.innerHTML = renderRecentOrderMobileRow(order, paymentStatus, statusBadge, markPaidDisabled);
+        } else {
+            row.innerHTML = renderRecentOrderDesktopRow(order, paymentStatus, statusBadge, markPaidDisabled);
+        }
         
         recentOrdersTableBody.appendChild(row);
     });
@@ -1685,6 +2496,8 @@ function updateRecentOrders(orders) {
             });
         });
     }
+
+    applyResponsiveTableClasses();
 }
 
 // Update dashboard
@@ -1790,13 +2603,6 @@ async function saveOrder() {
         
         // Switch to dashboard
         switchSection('dashboard');
-        navItems.forEach(item => {
-            if (item.getAttribute('data-section') === 'dashboard') {
-                item.classList.add('active');
-            } else {
-                item.classList.remove('active');
-            }
-        });
     } catch (error) {
         console.error("Error saving order: ", error);
         showNotification('Error saving order. Please try again.', 'error');
@@ -1925,7 +2731,7 @@ function editOrder(orderId) {
     document.querySelector('#edit-order-form .close-modal').addEventListener('click', closeModal);
     
     // Show modal
-    document.getElementById('edit-modal').style.display = 'flex';
+    openDialogById('edit-modal');
 }
 
 // Calculate total for edit form
@@ -2137,12 +2943,15 @@ function updateReportTable(orders) {
     if (orders.length === 0) {
         reportTableBody.innerHTML = `
             <tr>
-                <td colspan="6" style="text-align: center; padding: 2rem;">
-                    <i class="fas fa-chart-line" style="font-size: 3rem; color: #ccc; margin-bottom: 1rem;"></i>
-                    <p>No data for the selected period</p>
+                <td colspan="6">
+                    <div class="empty-state">
+                        <i class="fas fa-chart-line" aria-hidden="true"></i>
+                        <p>No data found for the selected date range.</p>
+                    </div>
                 </td>
             </tr>
         `;
+        applyResponsiveTableClasses();
         return;
     }
     
@@ -2163,6 +2972,8 @@ function updateReportTable(orders) {
         
         reportTableBody.appendChild(row);
     });
+
+    applyResponsiveTableClasses();
 }
 
 // Initialize chart
@@ -2176,8 +2987,8 @@ function initializeChart() {
             datasets: [{
                 label: 'Daily Revenue (Rs.)',
                 data: [],
-                borderColor: '#4B352A',
-                backgroundColor: 'rgba(75, 53, 42, 0.1)',
+                borderColor: '#2563eb',
+                backgroundColor: 'rgba(37, 99, 235, 0.12)',
                 borderWidth: 2,
                 fill: true,
                 tension: 0.4
@@ -2260,86 +3071,35 @@ function formatDate(dateString) {
 
 // Show notification
 function showNotification(message, type = 'info') {
-    // Remove existing notification
-    const existingNotification = document.querySelector('.notification');
+    const mountPoint = toastRegion || document.body;
+    const existingNotification = mountPoint.querySelector('.notification');
     if (existingNotification) {
         existingNotification.remove();
     }
-    
-    // Create notification
+
     const notification = document.createElement('div');
     notification.className = `notification notification-${type}`;
+    notification.setAttribute('role', type === 'error' || type === 'warning' ? 'alert' : 'status');
     notification.innerHTML = `
-        <span>${message}</span>
-        <button class="close-notification">&times;</button>
+        <span class="notification-message">${message}</span>
+        <button type="button" class="close-notification" aria-label="Dismiss notification">&times;</button>
     `;
-    
-    // Add styles
-    notification.style.cssText = `
-        position: fixed;
-        top: 20px;
-        right: 20px;
-        padding: 15px 20px;
-        border-radius: 5px;
-        color: white;
-        font-weight: 500;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 15px;
-        z-index: 10000;
-        min-width: 300px;
-        box-shadow: 0 5px 15px rgba(0,0,0,0.2);
-        animation: slideIn 0.3s ease;
-    `;
-    
-    // Set background color based on type
-    if (type === 'success') {
-        notification.style.backgroundColor = '#6B8E23';
-    } else if (type === 'error') {
-        notification.style.backgroundColor = '#f44336';
-    } else if (type === 'warning') {
-        notification.style.backgroundColor = '#D2691E';
-    } else {
-        notification.style.backgroundColor = '#4B352A';
-    }
-    
-    // Add close button styles
+
+    mountPoint.appendChild(notification);
+    requestAnimationFrame(() => notification.classList.add('visible'));
+
     const closeBtn = notification.querySelector('.close-notification');
-    closeBtn.style.cssText = `
-        background: none;
-        border: none;
-        color: white;
-        font-size: 1.5rem;
-        cursor: pointer;
-        padding: 0;
-        line-height: 1;
-    `;
-    
-    // Add keyframes for animation
-    const style = document.createElement('style');
-    style.textContent = `
-        @keyframes slideIn {
-            from { transform: translateX(100%); opacity: 0; }
-            to { transform: translateX(0); opacity: 1; }
-        }
-    `;
-    document.head.appendChild(style);
-    
-    // Add to page
-    document.body.appendChild(notification);
-    
-    // Close button event
     closeBtn.addEventListener('click', () => {
-        notification.remove();
+        notification.classList.remove('visible');
+        setTimeout(() => notification.remove(), 180);
     });
-    
-    // Auto remove after 5 seconds
+
     setTimeout(() => {
         if (notification.parentNode) {
-            notification.remove();
+            notification.classList.remove('visible');
+            setTimeout(() => notification.remove(), 180);
         }
-    }, 5000);
+    }, 4500);
 }
 
 // Initialize PDF export modal

@@ -565,25 +565,26 @@ textarea:disabled {
 .logo-text,
 .footer-logo {
     display: inline-flex;
-    align-items: baseline;
-    gap: 0.34rem;
-    letter-spacing: 0.02em;
+    align-items: center;
 }
 
-.login-mg,
-.logo-mg,
-.footer-mg {
-    font-size: 1.35rem;
-    font-weight: 800;
-    color: var(--color-accent);
+.brand-logo {
+    display: block;
+    width: auto;
+    max-width: 100%;
+    height: auto;
 }
 
-.login-products,
-.logo-products,
-.footer-products {
-    font-size: 1rem;
-    font-weight: 700;
-    color: var(--color-text);
+.brand-logo-login {
+    width: clamp(8.75rem, 35vw, 12rem);
+}
+
+.brand-logo-app {
+    width: clamp(6.5rem, 22vw, 8.5rem);
+}
+
+.brand-logo-footer {
+    width: clamp(6rem, 20vw, 7.5rem);
 }
 
 .login-header p {
